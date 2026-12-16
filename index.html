@@ -253,7 +253,16 @@
             <h2 class="text-base font-bold text-slate-900">日程与闹钟列表</h2>
             <span class="px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700">会前15分钟提醒</span>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button id="btn-export-json" type="button" title="导出所有日程备份" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition">
+              <i data-lucide="download" class="w-3.5 h-3.5 text-slate-500"></i>
+              <span>备份</span>
+            </button>
+            <button id="btn-import-json" type="button" title="从备份文件恢复日程" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition">
+              <i data-lucide="upload" class="w-3.5 h-3.5 text-slate-500"></i>
+              <span>恢复</span>
+            </button>
+            <input id="input-import-json" type="file" accept=".json,application/json" class="hidden" />
             <button id="btn-manual-new" type="button" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition">
               <i data-lucide="plus" class="w-3.5 h-3.5"></i>
               <span>手动添加</span>
@@ -920,7 +929,7 @@
                   ${m.alarmEnabled
                     ? `<span class="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-md ${m.triggered ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">
                         <i data-lucide="alarm-clock" class="w-3 h-3"></i>
-                        ${m.triggered ? '已提醒' : isAlarmPending ? `会前${m.leadMinutes}分 · ${formatCountdown(alarmMs - now)}` : `会前${m.leadMinutes}分提醒`}
+                        <span data-countdown-id="${m.id}">${m.triggered ? '已提醒' : isAlarmPending ? `会前${m.leadMinutes}分 · ${formatCountdown(alarmMs - now)}` : `会前${m.leadMinutes}分提醒`}</span>
                       </span>`
                     : `<span class="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-500">闹钟已关闭</span>`
                   }
@@ -933,6 +942,10 @@
               </div>
 
               <div class="flex items-center gap-1 shrink-0">
+                <button type="button" data-action="export-ics" data-id="${m.id}" title="导出到手机日历 (.ics)" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 transition">
+                  <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>
+                  <span class="hidden sm:inline">存日历</span>
+                </button>
                 <button type="button" data-action="test-alarm" data-id="${m.id}" title="测试响铃" class="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 transition">
                   <i data-lucide="bell-ring" class="w-4 h-4"></i>
                 </button>
@@ -1034,6 +1047,8 @@
         saveMeetings();
         voiceTextInput.value = '';
         updateParsedPreview();
+        selectedDayKey = null;
+        setActiveFilter('upcoming');
         currentViewDate = new Date(newMeeting.startTime);
         renderAll();
 
@@ -1161,19 +1176,83 @@
         renderAll();
       });
 
+      function setActiveFilter(filterName) {
+        activeFilter = filterName;
+        document.querySelectorAll('.filter-tab').forEach((t) => {
+          if (t.dataset.filter === activeFilter) {
+            t.className = 'filter-tab px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 text-white transition';
+          } else {
+            t.className = 'filter-tab px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
+          }
+        });
+      }
+
       document.querySelectorAll('.filter-tab').forEach((tab) => {
         tab.addEventListener('click', () => {
-          activeFilter = tab.dataset.filter;
-          document.querySelectorAll('.filter-tab').forEach((t) => {
-            if (t.dataset.filter === activeFilter) {
-              t.className = 'filter-tab px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 text-white transition';
-            } else {
-              t.className = 'filter-tab px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
-            }
-          });
+          setActiveFilter(tab.dataset.filter);
           renderMeetings();
         });
       });
+
+      function formatIcsDateUtc(ms) {
+        const d = new Date(ms);
+        return (
+          d.getUTCFullYear() +
+          pad2(d.getUTCMonth() + 1) +
+          pad2(d.getUTCDate()) +
+          'T' +
+          pad2(d.getUTCHours()) +
+          pad2(d.getUTCMinutes()) +
+          pad2(d.getUTCSeconds()) +
+          'Z'
+        );
+      }
+
+      function escapeIcsText(str) {
+        return String(str || '')
+          .replace(/\\/g, '\\\\')
+          .replace(/\n/g, '\\n')
+          .replace(/,/g, '\\,')
+          .replace(/;/g, '\\;');
+      }
+
+      function exportMeetingToIcs(meeting) {
+        const lead = meeting.leadMinutes || 15;
+        const dtStart = formatIcsDateUtc(meeting.startTime);
+        const dtEnd = formatIcsDateUtc(meeting.startTime + 60 * 60000);
+        const dtStamp = formatIcsDateUtc(Date.now());
+        const icsLines = [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//VoiceReminderCalendar//ZH-CN',
+          'CALSCALE:GREGORIAN',
+          'BEGIN:VEVENT',
+          `UID:${meeting.id}@voicereminder`,
+          `DTSTAMP:${dtStamp}`,
+          `DTSTART:${dtStart}`,
+          `DTEND:${dtEnd}`,
+          `SUMMARY:${escapeIcsText(meeting.topic)}`,
+          `LOCATION:${escapeIcsText(meeting.location || '未指定地点')}`,
+          `DESCRIPTION:${escapeIcsText('由语音备忘日历创建 · 会前' + lead + '分钟提醒')}`,
+          'BEGIN:VALARM',
+          `TRIGGER:-PT${lead}M`,
+          'ACTION:DISPLAY',
+          `DESCRIPTION:${escapeIcsText('会议即将开始：' + meeting.topic)}`,
+          'END:VALARM',
+          'END:VEVENT',
+          'END:VCALENDAR'
+        ];
+        const blob = new Blob([icsLines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${meeting.topic.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, '_') || 'meeting'}.ics`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('已生成 .ics 日历文件，请在手机上选择“添加到日历”', 'success');
+      }
 
       // Delegated Meeting List Actions
       meetingsList.addEventListener('click', (e) => {
@@ -1203,6 +1282,8 @@
           openEditor(meetings[idx]);
         } else if (action === 'test-alarm') {
           triggerAlarm(meetings[idx], true);
+        } else if (action === 'export-ics') {
+          exportMeetingToIcs(meetings[idx]);
         }
       });
 
@@ -1242,6 +1323,8 @@
 
         saveMeetings();
         closeEditor();
+        selectedDayKey = null;
+        if (!editId.value) setActiveFilter('upcoming');
         currentViewDate = new Date(startMs);
         renderAll();
       });
@@ -1301,6 +1384,53 @@
         });
       });
 
+      // JSON Backup & Restore
+      document.getElementById('btn-export-json').addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify(meetings, null, 2)], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `voice-calendar-backup-${toDateKey(new Date())}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`已导出 ${meetings.length} 条日程备份`, 'success');
+      });
+
+      const inputImportJson = document.getElementById('input-import-json');
+      document.getElementById('btn-import-json').addEventListener('click', () => {
+        inputImportJson.click();
+      });
+
+      inputImportJson.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const data = JSON.parse(reader.result);
+            if (!Array.isArray(data)) throw new Error('invalid');
+            const existingIds = new Set(meetings.map((m) => m.id));
+            let added = 0;
+            data.forEach((item) => {
+              if (item && item.topic && typeof item.startTime === 'number' && !existingIds.has(item.id)) {
+                meetings.push(item);
+                existingIds.add(item.id);
+                added++;
+              }
+            });
+            saveMeetings();
+            renderAll();
+            showToast(`成功恢复 ${added} 条日程`, 'success');
+          } catch (err) {
+            showToast('备份文件格式无效，请选择正确的 .json 文件', 'error');
+          }
+          inputImportJson.value = '';
+        };
+        reader.readAsText(file);
+      });
+
       // 1-second Ticker: Live Clock, Countdowns & Alarm Checker
       function tick() {
         const now = new Date();
@@ -1318,9 +1448,28 @@
             triggerAlarm(m, false);
           }
         });
-        if (changed) saveMeetings();
+        if (changed) {
+          saveMeetings();
+          renderMeetings();
+          return;
+        }
 
-        renderMeetings();
+        // Update countdown text in-place without rebuilding DOM every second
+        const alarmsOn = meetings.filter((m) => m.startTime >= nowMs && m.alarmEnabled && !m.triggered);
+        const nextAlarmTimes = alarmsOn
+          .map((m) => m.snoozeUntil || (m.startTime - m.leadMinutes * 60000))
+          .filter((t) => t > nowMs)
+          .sort((a, b) => a - b);
+        statNextCountdown.textContent = nextAlarmTimes.length > 0 ? formatCountdown(nextAlarmTimes[0] - nowMs) : '暂无';
+
+        document.querySelectorAll('[data-countdown-id]').forEach((el) => {
+          const m = meetings.find((item) => item.id === el.dataset.countdownId);
+          if (!m) return;
+          const alarmMs = m.snoozeUntil || (m.startTime - m.leadMinutes * 60000);
+          if (m.triggered) el.textContent = '已提醒';
+          else if (alarmMs > nowMs) el.textContent = `会前${m.leadMinutes}分 · ${formatCountdown(alarmMs - nowMs)}`;
+          else el.textContent = `会前${m.leadMinutes}分提醒`;
+        });
       }
 
       // Init
