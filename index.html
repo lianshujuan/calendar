@@ -73,6 +73,11 @@
           <span id="live-clock">--:--:--</span>
         </div>
 
+        <button id="btn-wake-lock" type="button" title="保持屏幕常亮，防止手机锁屏暂停网页闹钟" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition">
+          <i data-lucide="sun" class="w-3.5 h-3.5 text-slate-500"></i>
+          <span id="wake-lock-label">防锁屏</span>
+        </button>
+
         <button id="btn-audio-test" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition">
           <i data-lucide="volume-2" class="w-3.5 h-3.5 text-indigo-600"></i>
           <span id="audio-status-label">测试铃声</span>
@@ -254,6 +259,10 @@
             <span class="px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700">会前15分钟提醒</span>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
+            <button id="btn-export-all-ics" type="button" title="将所有待办会议批量存入手机系统日历（关掉网页也能响）" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-medium transition">
+              <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>
+              <span>全部存日历</span>
+            </button>
             <button id="btn-export-json" type="button" title="导出所有日程备份" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition">
               <i data-lucide="download" class="w-3.5 h-3.5 text-slate-500"></i>
               <span>备份</span>
@@ -363,6 +372,51 @@
         <button id="btn-alarm-dismiss" type="button" class="flex-1 px-4 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm shadow transition">
           知道了（关闭闹钟）
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sync to Phone Native Calendar Modal -->
+  <div id="modal-sync-cal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-emerald-200">
+      <div class="flex items-start justify-between gap-3 mb-3">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+            <i data-lucide="calendar-check-2" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-slate-900">已设好网页闹钟</h3>
+            <p class="text-xs text-slate-500">手机锁屏或关掉网页时，需由系统日历接管响铃</p>
+          </div>
+        </div>
+        <button id="btn-close-sync-cal" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="bg-slate-50 rounded-2xl p-3.5 text-sm space-y-1.5 mb-4">
+        <div class="font-bold text-slate-900 truncate" id="sync-cal-topic">--</div>
+        <div class="text-xs text-slate-600 flex items-center gap-1.5">
+          <i data-lucide="clock" class="w-3.5 h-3.5 text-indigo-600 shrink-0"></i>
+          <span id="sync-cal-time">--</span>
+        </div>
+        <div class="text-xs text-slate-600 flex items-center gap-1.5">
+          <i data-lucide="map-pin" class="w-3.5 h-3.5 text-rose-500 shrink-0"></i>
+          <span id="sync-cal-location">--</span>
+        </div>
+      </div>
+
+      <button id="btn-confirm-sync-cal" type="button" class="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm transition flex items-center justify-center gap-2 mb-3">
+        <i data-lucide="calendar-plus" class="w-4 h-4"></i>
+        <span>一键存入手机系统日历（会前15分钟响）</span>
+      </button>
+
+      <div class="flex items-center justify-between text-xs text-slate-500">
+        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+          <input id="chk-auto-sync-prompt" type="checkbox" checked class="rounded text-emerald-600 focus:ring-emerald-500" />
+          <span>每次新增后提示存入系统日历</span>
+        </label>
+        <button id="btn-skip-sync-cal" type="button" class="text-slate-500 hover:text-slate-700 underline">暂不存入</button>
       </div>
     </div>
   </div>
@@ -1054,6 +1108,7 @@
 
         const alarmMs = newMeeting.startTime - 15 * 60000;
         showToast(`已添加「${newMeeting.topic}」，将在 ${formatDateTimeCN(alarmMs)} 响铃提醒`, 'success');
+        maybeShowSyncCalPrompt(newMeeting);
       }
 
       // Voice Recognition Setup
@@ -1216,33 +1271,42 @@
           .replace(/;/g, '\\;');
       }
 
-      function exportMeetingToIcs(meeting) {
-        const lead = meeting.leadMinutes || 15;
-        const dtStart = formatIcsDateUtc(meeting.startTime);
-        const dtEnd = formatIcsDateUtc(meeting.startTime + 60 * 60000);
+      function buildIcsEvents(list) {
         const dtStamp = formatIcsDateUtc(Date.now());
-        const icsLines = [
+        const lines = [
           'BEGIN:VCALENDAR',
           'VERSION:2.0',
           'PRODID:-//VoiceReminderCalendar//ZH-CN',
-          'CALSCALE:GREGORIAN',
-          'BEGIN:VEVENT',
-          `UID:${meeting.id}@voicereminder`,
-          `DTSTAMP:${dtStamp}`,
-          `DTSTART:${dtStart}`,
-          `DTEND:${dtEnd}`,
-          `SUMMARY:${escapeIcsText(meeting.topic)}`,
-          `LOCATION:${escapeIcsText(meeting.location || '未指定地点')}`,
-          `DESCRIPTION:${escapeIcsText('由语音备忘日历创建 · 会前' + lead + '分钟提醒')}`,
-          'BEGIN:VALARM',
-          `TRIGGER:-PT${lead}M`,
-          'ACTION:DISPLAY',
-          `DESCRIPTION:${escapeIcsText('会议即将开始：' + meeting.topic)}`,
-          'END:VALARM',
-          'END:VEVENT',
-          'END:VCALENDAR'
+          'CALSCALE:GREGORIAN'
         ];
-        const blob = new Blob([icsLines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+        list.forEach((meeting) => {
+          const lead = meeting.leadMinutes || 15;
+          const dtStart = formatIcsDateUtc(meeting.startTime);
+          const dtEnd = formatIcsDateUtc(meeting.startTime + 60 * 60000);
+          lines.push(
+            'BEGIN:VEVENT',
+            `UID:${meeting.id}@voicereminder`,
+            `DTSTAMP:${dtStamp}`,
+            `DTSTART:${dtStart}`,
+            `DTEND:${dtEnd}`,
+            `SUMMARY:${escapeIcsText(meeting.topic)}`,
+            `LOCATION:${escapeIcsText(meeting.location || '未指定地点')}`,
+            `DESCRIPTION:${escapeIcsText('由语音备忘日历创建 · 会前' + lead + '分钟提醒')}`,
+            'BEGIN:VALARM',
+            `TRIGGER:-PT${lead}M`,
+            'ACTION:DISPLAY',
+            `DESCRIPTION:${escapeIcsText('会议即将开始：' + meeting.topic)}`,
+            'END:VALARM',
+            'END:VEVENT'
+          );
+        });
+        lines.push('END:VCALENDAR');
+        return lines.join('\r\n');
+      }
+
+      function exportMeetingToIcs(meeting) {
+        const icsContent = buildIcsEvents([meeting]);
+        const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -1251,8 +1315,105 @@
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showToast('已生成 .ics 日历文件，请在手机上选择“添加到日历”', 'success');
+        showToast('已生成 .ics 日历文件，请在手机上点“添加到日历”', 'success');
       }
+
+      document.getElementById('btn-export-all-ics').addEventListener('click', () => {
+        const now = Date.now();
+        const upcoming = meetings.filter((m) => m.startTime >= now);
+        if (upcoming.length === 0) {
+          showToast('暂无待办会议可导出', 'warning');
+          return;
+        }
+        const icsContent = buildIcsEvents(upcoming);
+        const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `upcoming-meetings-${toDateKey(new Date())}.ics`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`已导出 ${upcoming.length} 条待办日程，请添加到手机日历`, 'success');
+      });
+
+      // Sync-to-Calendar Prompt Modal
+      const SYNC_PROMPT_KEY = 'voice_cal_auto_sync_prompt_v1';
+      let pendingSyncMeeting = null;
+      const modalSyncCal = document.getElementById('modal-sync-cal');
+      const chkAutoSyncPrompt = document.getElementById('chk-auto-sync-prompt');
+
+      try {
+        const savedPref = localStorage.getItem(SYNC_PROMPT_KEY);
+        if (savedPref === 'false') chkAutoSyncPrompt.checked = false;
+      } catch (e) {}
+
+      chkAutoSyncPrompt.addEventListener('change', () => {
+        try {
+          localStorage.setItem(SYNC_PROMPT_KEY, String(chkAutoSyncPrompt.checked));
+        } catch (e) {}
+      });
+
+      function maybeShowSyncCalPrompt(meeting) {
+        if (!chkAutoSyncPrompt.checked) return;
+        pendingSyncMeeting = meeting;
+        document.getElementById('sync-cal-topic').textContent = meeting.topic;
+        document.getElementById('sync-cal-time').textContent = formatDateTimeCN(meeting.startTime);
+        document.getElementById('sync-cal-location').textContent = meeting.location || '未指定地点';
+        modalSyncCal.classList.remove('hidden');
+      }
+
+      document.getElementById('btn-confirm-sync-cal').addEventListener('click', () => {
+        if (pendingSyncMeeting) exportMeetingToIcs(pendingSyncMeeting);
+        modalSyncCal.classList.add('hidden');
+        pendingSyncMeeting = null;
+      });
+
+      document.getElementById('btn-close-sync-cal').addEventListener('click', () => {
+        modalSyncCal.classList.add('hidden');
+        pendingSyncMeeting = null;
+      });
+
+      document.getElementById('btn-skip-sync-cal').addEventListener('click', () => {
+        modalSyncCal.classList.add('hidden');
+        pendingSyncMeeting = null;
+      });
+
+      // Screen Wake Lock (Keep screen awake when left open on desk)
+      let wakeLockSentinel = null;
+      const btnWakeLock = document.getElementById('btn-wake-lock');
+      const wakeLockLabel = document.getElementById('wake-lock-label');
+
+      async function toggleWakeLock() {
+        if (!('wakeLock' in navigator)) {
+          showToast('当前浏览器不支持屏幕常亮，建议将日程存入手机日历', 'warning');
+          return;
+        }
+        if (wakeLockSentinel) {
+          try { await wakeLockSentinel.release(); } catch (e) {}
+          wakeLockSentinel = null;
+          wakeLockLabel.textContent = '防锁屏';
+          btnWakeLock.classList.remove('bg-amber-50', 'border-amber-300', 'text-amber-700');
+          showToast('已关闭屏幕常亮', 'info');
+        } else {
+          try {
+            wakeLockSentinel = await navigator.wakeLock.request('screen');
+            wakeLockLabel.textContent = '常亮中';
+            btnWakeLock.classList.add('bg-amber-50', 'border-amber-300', 'text-amber-700');
+            showToast('已开启防锁屏常亮，网页保持打开时可准时响铃', 'success');
+            wakeLockSentinel.addEventListener('release', () => {
+              wakeLockSentinel = null;
+              wakeLockLabel.textContent = '防锁屏';
+              btnWakeLock.classList.remove('bg-amber-50', 'border-amber-300', 'text-amber-700');
+            });
+          } catch (err) {
+            showToast('无法开启屏幕常亮，请检查设备省电模式', 'warning');
+          }
+        }
+      }
+
+      btnWakeLock.addEventListener('click', toggleWakeLock);
 
       // Delegated Meeting List Actions
       meetingsList.addEventListener('click', (e) => {
@@ -1321,12 +1482,14 @@
           showToast('已创建会议备忘并设定闹钟', 'success');
         }
 
+        const isNew = !editId.value;
         saveMeetings();
         closeEditor();
         selectedDayKey = null;
-        if (!editId.value) setActiveFilter('upcoming');
+        if (isNew) setActiveFilter('upcoming');
         currentViewDate = new Date(startMs);
         renderAll();
+        if (isNew) maybeShowSyncCalPrompt(payload);
       });
 
       // Alarm Modal Actions
